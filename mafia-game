@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mafia Game</title>
+<style>
+body{font-family:Arial;background:#0b0b0f;color:#fff;text-align:center;margin:0}
+.wrap{padding:16px}
+.card{background:#111827;border-radius:16px;padding:16px;margin:10px auto;max-width:520px}
+button{padding:12px;border:none;border-radius:12px;margin:6px;background:linear-gradient(135deg,#1f2937,#374151);color:#fff}
+input{padding:10px;border-radius:10px;border:none}
+.hidden{display:none}
+#chat{max-height:150px;overflow:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>🔫 Mafia Game</h1>
+
+<audio id="killSound" src="https://www.soundjay.com/button/beep-07.wav"></audio>
+<audio id="voteSound" src="https://www.soundjay.com/button/beep-10.wav"></audio>
+
+<div id="menu" class="card">
+<input id="name" placeholder="Name"><br>
+<button onclick="createRoom()">Create</button><br>
+<input id="roomCode" placeholder="Code">
+<button onclick="joinRoom()">Join</button>
+</div>
+
+<div id="lobby" class="card hidden">
+<h3>Room: <span id="roomDisplay"></span></h3>
+<div id="players"></div>
+<button onclick="startGame()">Start</button>
+<button onclick="leaveGame()">Leave</button>
+</div>
+
+<div id="roleScreen" class="card hidden">
+<h2>Your Role</h2>
+<h1 id="role"></h1>
+<p id="desc"></p>
+<button onclick="goToNight()">Continue</button>
+<button onclick="leaveGame()">Leave</button>
+</div>
+
+<div id="night" class="card hidden">
+<h2>🌙 Night</h2>
+<p id="timer"></p>
+<div id="actions"></div>
+<button onclick="leaveGame()">Leave</button>
+</div>
+
+<div id="day" class="card hidden">
+<h2>☀️ Day</h2>
+<p id="timer2"></p>
+<div id="chat"></div>
+<input id="msg"><button onclick="sendMsg()">Send</button>
+<br>
+<button onclick="react('👍')">👍</button>
+<button onclick="react('😂')">😂</button>
+<button onclick="react('😡')">😡</button>
+<h3>Vote</h3>
+<div id="voteList"></div>
+<button onclick="leaveGame()">Leave</button>
+</div>
+
+<div id="result" class="card hidden"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js"></script>
+<script>
+const firebaseConfig={apiKey:"YOUR_KEY",authDomain:"YOUR_DOMAIN",databaseURL:"YOUR_DB",projectId:"YOUR_ID"};
+firebase.initializeApp(firebaseConfig);
+const db=firebase.database();
+
+let playerName="",room="",role="",timerCount=10,policeMode='investigate';
+
+function createRoom(){playerName=name.value;room=Math.random().toString(36).substr(2,4).toUpperCase();db.ref('rooms/'+room).set({phase:'lobby'});db.ref('rooms/'+room+'/players/'+playerName).set({alive:true});enterLobby();}
+function joinRoom(){playerName=name.value;room=roomCode.value;db.ref('rooms/'+room+'/players/'+playerName).set({alive:true});enterLobby();}
+
+function leaveGame(){
+  if(room && playerName){
+    db.ref(`rooms/${room}/players/${playerName}`).remove();
+  }
+  location.reload();
+}
+
+function enterLobby(){menu.classList.add('hidden');lobby.classList.remove('hidden');roomDisplay.innerText=room;db.ref('rooms/'+room+'/players').on('value',s=>{let h='';s.forEach(p=>h+=`<p>${p.key}</p>`);players.innerHTML=h});}
+
+function startGame(){db.ref('rooms/'+room+'/players').once('value',s=>{
+let names=Object.keys(s.val()),roles=[],mafiaCount=names.length>=10?3:names.length>5?2:1;
+roles.push('Doctor','Police','Joker');if(names.length>=7)roles.push('Avenger');
+
+// LOVERS ONLY IF 10 PLAYERS
+let lovers = names.length===10 ? names.sort(()=>Math.random()-0.5).slice(0,2) : [];
+
+for(let i=0;i<mafiaCount;i++)roles.push('Mafia');while(roles.length<names.length)roles.push('Civilian');
+roles.sort(()=>Math.random()-0.5);
+
+names.forEach((n,i)=>db.ref(`rooms/${room}/players/${n}`).update({role:roles[i],lover:lovers.includes(n),canWin:true}));
+
+db.ref('rooms/'+room).update({phase:'role'});
+});listen();}
+
+function listen(){db.ref('rooms/'+room+'/phase').on('value',s=>{let p=s.val();if(p==='role')showRole();if(p==='night')showNight();if(p==='day')showDay();if(p==='result')showResult();if(p==='end')showEnd();});}
+
+function showRole(){db.ref(`rooms/${room}/players/${playerName}`).once('value',s=>{
+role=s.val().role;lobby.classList.add('hidden');roleScreen.classList.remove('hidden');
+document.getElementById('role').innerText=role;
+desc.innerText=role==='Civilian'?'Find Mafia':role;
+});}
+
+function goToNight(){db.ref('rooms/'+room+'/phase').set('night');startTimer('night');}
+
+function showNight(){roleScreen.classList.add('hidden');day.classList.add('hidden');night.classList.remove('hidden');loadTargets();startTimer('night');}
+
+function loadTargets(){db.ref('rooms/'+room+'/players').once('value',s=>{
+let h='';s.forEach(p=>{if(p.key!==playerName&&p.val().alive)h+=`<button onclick="act('${p.key}')">${p.key}</button>`});
+actions.innerHTML=h||'<p>No action</p>';
+});}
+
+function act(t){db.ref(`rooms/${room}/actions/${playerName}`).set({role:role,target:t});}
+
+function startTimer(type){timerCount=10;let el=type==='night'?timer:timer2;let int=setInterval(()=>{timerCount--;el.innerText='Time: '+timerCount;if(timerCount<=0){clearInterval(int);if(type==='night')resolveNight();if(type==='day')resolveVotes();}},1000);}
+
+function resolveNight(){db.ref('rooms/'+room).once('value',s=>{
+let d=s.val(),a=d.actions||{},p=d.players,dead={},heal=null;
+for(let x in a){let A=a[x];if(A.role==='Mafia')dead[A.target]=true;if(A.role==='Doctor')heal=A.target;}
+for(let k in dead){if(k===heal)delete dead[k];}
+
+for(let k in dead){
+  db.ref(`rooms/${room}/players/${k}`).update({alive:false});
+  document.getElementById('killSound').play();
+
+  // LOVER RULE
+  for(let x in p){
+    if(p[x].lover){
+      db.ref(`rooms/${room}/players/${x}/canWin`).set(false);
+    }
+  }
+}
+
+db.ref('rooms/'+room).update({phase:'day',actions:{}});
+startTimer('day');
+});}
+
+function showDay(){night.classList.add('hidden');day.classList.remove('hidden');startTimer('day');
+
+// chat
+db.ref('rooms/'+room+'/chat').on('child_added',s=>chat.innerHTML+=`<p>${s.val()}</p>`);
+
+// reactions
+db.ref('rooms/'+room+'/reactions').on('child_added',s=>chat.innerHTML+=`<p>${s.val()}</p>`);
+
+// vote
+db.ref('rooms/'+room+'/players').on('value',s=>{let h='';s.forEach(p=>{if(p.val().alive)h+=`<button onclick="vote('${p.key}')">${p.key}</button>`});voteList.innerHTML=h});}
+
+function vote(t){db.ref(`rooms/${room}/votes/${playerName}`).set(t);}
+
+function react(e){db.ref('rooms/'+room+'/reactions').push(playerName+' '+e);}
+
+function resolveVotes(){db.ref('rooms/'+room).once('value',s=>{
+let d=s.val(),v=d.votes||{},p=d.players,c={};
+for(let x in v)c[v[x]]=(c[v[x]]||0)+1;
+let max=0,elim=null;for(let x in c){if(c[x]>max){max=c[x];elim=x}}
+
+if(elim){let pl=p[elim];document.getElementById('voteSound').play();
+if(pl.role==='Joker'){db.ref('rooms/'+room).update({phase:'end',winner:'Joker'});return;}
+if(pl.role==='Avenger'){let alive=Object.keys(p).filter(x=>p[x].alive&&x!==elim);let r=alive[Math.floor(Math.random()*alive.length)];if(r)db.ref(`rooms/${room}/players/${r}/alive`).set(false);} 
+db.ref(`rooms/${room}/players/${elim}/alive`).set(false);
+}
+checkWin();});}
+
+function checkWin(){db.ref('rooms/'+room+'/players').once('value',s=>{
+let p=s.val(),m=0,c=0;
+for(let x in p){if(p[x].alive){if(p[x].role==='Mafia')m++;else c++;}}
+if(m===0){db.ref('rooms/'+room).update({phase:'end',winner:'Civilians'});return;}
+if(m>=c){db.ref('rooms/'+room).update({phase:'end',winner:'Mafia'});return;}
+db.ref('rooms/'+room).update({phase:'result',votes:{}});
+});}
+
+function showResult(){day.classList.add('hidden');result.classList.remove('hidden');
+result.innerHTML="<button onclick='goToNight()'>Next Round</button>";}
+
+function showEnd(){result.classList.remove('hidden');
+db.ref('rooms/'+room+'/winner').once('value',s=>{result.innerHTML=`<h2>🏆 ${s.val()} Wins</h2>`});}
+
+function sendMsg(){db.ref(`rooms/${room}/chat`).push(playerName+': '+msg.value);msg.value='';}
+</script>
+</div>
+</body>
+</html>
